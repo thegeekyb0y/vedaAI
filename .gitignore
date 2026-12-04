@@ -4,20 +4,33 @@ node_modules/
 # builds
 dist/
 .next/
+out/
+build/
 
 # env
 .env
 .env.local
+.env.*.local
+!.env.example
 
-# uploads
-uploads/
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
 
 # logs
 *.log
 
+# coverage
+coverage/
+
+# tests
+test-results/
+playwright-report/
+blob-report/
+
 # mac/windows
 .DS_Store
 Thumbs.db
-
-uploads/*
-!uploads/.gitkeep
