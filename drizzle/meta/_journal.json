@@ -22,6 +22,20 @@
       "when": 1796393103516,
       "tag": "0002_rls_tenant_isolation",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796395670588,
+      "tag": "0003_clear_gressill",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796395678991,
+      "tag": "0004_phase3_rls",
+      "breakpoints": true
     }
   ]
 }
