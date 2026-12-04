@@ -1,353 +1,344 @@
-# VedaAI — AI-Powered Assessment Creator
+# VedaAI
 
-> Generate professional, print-ready exam question papers in seconds using AI. Built for educators.
+AI exam-paper generator for teachers. One Next.js 16 application, one Postgres database, one Vercel deployment.
 
-<img width="1600" height="900" alt="image" src="https://github.com/user-attachments/assets/4ecd48c5-8a5b-4e97-8a28-cc52c351eb5b" />
-
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Full Request Flow](#full-request-flow)
-- [Project Structure](#project-structure)
-- [Security & Validation](#security--validation)
-- [Local Development](#local-development)
-- [Environment Variables](#environment-variables)
-- [Deployment](#deployment)
-- [Best Practices Applied](#best-practices-applied)
+> **Status: Phase 4 complete.** Production hardening is in place: nonce-based CSP and security headers, structured JSON logs with correlated request IDs, Postgres/Upstash health probes, Playwright + axe-core browser E2E, and chaos/concurrency verification. See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the Vercel + Neon checklist.
 
 ---
 
-## Overview
+## Stack
 
-VedaAI lets teachers create fully-structured exam papers by specifying a subject, question types, marks, and optional reference material. The AI generates questions, answers, and a difficulty-distributed paper — downloadable as a formatted PDF.
-
-**Core capabilities:**
-
-- Multi-section exam paper generation (MCQ, Short Answer, Long Answer, etc.)
-- Real-time generation status via WebSockets with polling fallback
-- Downloadable, print-ready PDF with answer key
-- File upload (syllabus/notes) as AI context via Cloudinary
-- Background job queue so the HTTP response is never blocked by AI generation
+| Layer | Technology |
+|---|---|
+| App | Next.js 16.5 App Router (Node runtime) |
+| Auth | Better Auth 1.7 + Drizzle adapter, organization plugin |
+| Database | Neon Postgres + Drizzle ORM (`postgres` driver, pooled) |
+| Tenancy | `organization` / `member` tables, session `activeOrganizationId`, RLS |
+| Rate limits | Upstash Ratelimit (sliding window) + in-memory dev fallback |
+| AI | Groq `llama-3.3-70b-versatile`, streamed per section |
+| Streaming | SSE (POST stream + replayable GET stream) |
+| Blueprints | Workspace-scoped sections, marks, Bloom distribution + starter templates |
+| Editor | Live preview, inline edit/reorder, immutable version saves, single-question regeneration |
+| Question bank | Workspace-scoped, pg_trgm search, save-and-insert flows |
+| PDF | PDFKit; student paper vs answer key + marking scheme, preview drawer |
+| Security | Nonce CSP via `proxy.ts`, HSTS, nosniff, Referrer/Permissions policies |
+| Observability | Single-line JSON logs with `x-request-id`, structured error events |
+| Testing | Playwright + `@axe-core/playwright`, chaos/concurrency script |
+| Deploy | Vercel (single project) |
 
 ---
 
 ## Architecture
-<img width="1600" height="900" alt="image" src="https://github.com/user-attachments/assets/10401df4-9530-4592-902e-162e26d89350" />
 
+```
+Browser
+  ├─ /sign-in, /sign-up            Better Auth email/password or Google
+  ├─ /api/auth/[...all]            Better Auth handler (IP rate limited)
+  ├─ /api/workspaces               list / create workspaces
+  ├─ /api/workspaces/switch        verify membership, update active session org
+  │
+  ├─ /api/blueprints               workspace-scoped blueprint CRUD
+  ├─ /api/question-bank            search / save / delete reusable questions
+  ├─ /api/assignments              auth → workspace scope → RLS transaction
+  ├─ /api/assignments/:id (PATCH)  versioned inline edit + reorder
+  ├─ /api/assignments/:id/generate auth → burst+daily limit → SSE generation
+  ├─ /api/assignments/:id/questions/:qid/regenerate  single-question rewrite
+  ├─ /api/runs/:id/events          auth → workspace-scoped replay stream
+  ├─ /api/assignments/:id/pdf      auth → IP+workspace limit → student/key PDF
+  └─ /api/credits                  per-workspace balance
 
-### Worker Separation
+Postgres
+  user · session · account · verification
+  organization · member · invitation
+  papers · paper_versions · generation_runs · run_events
+  blueprints · blueprint_sections · question_bank
+  credit_accounts · credit_ledger
+```
 
-The assignment worker (`assignmentWorker.ts`) is conditionally loaded via the `RUN_ASSIGNMENT_WORKER` environment variable. This allows deploying the API server and worker as separate processes or containers, keeping concerns isolated and enabling independent scaling.
+### Request lifecycle
+
+1. **Sign up** creates a Better Auth user, then a transaction provisions a personal workspace, owner membership, and the `INITIAL_CREDITS` grant. The `requireAuth` path re-runs provisioning idempotently if the signup hook was interrupted.
+2. Every API request resolves the session, repairs the active workspace if needed, verifies membership, and returns `401`/`403` before touching tenant data.
+3. Every tenant query runs inside `withWorkspaceTx`, which sets `app.workspace_id` transaction-locally before any SQL. RLS policies fail closed when the setting is absent.
+4. Generation claims a run with a lease, streams Groq section-by-section, validates strict JSON/Zod, and persists each section. Credits are reserved up front and refunded on any failure.
+5. Workspace switching updates the session's `activeOrganizationId`; all repository queries re-scope on the next request.
+6. Every edit or single-question regeneration inserts a new immutable `paper_versions` row, recomputes section/paper totals server-side, and swaps `latest_version_id` in one transaction. `expectedVersion` provides optimistic concurrency.
+7. Blueprint sections carry Bloom distributions into the generation prompt; the question bank stores structured options, answers, rubrics, difficulty, and Bloom tags for reuse across papers.
 
 ---
 
-## Tech Stack
+## Authentication
 
-| Layer                    | Technology                     | Purpose                                |
-| ------------------------ | ------------------------------ | -------------------------------------- |
-| **Frontend**             | Next.js 16 (App Router)        | SSR-ready React framework              |
-| **Styling**              | Tailwind CSS v4                | Utility-first styling                  |
-| **State**                | Zustand                        | Lightweight global store               |
-| **Forms**                | React Hook Form + Zod          | Type-safe form handling and validation |
-| **HTTP Client**          | Axios                          | API calls with progress tracking       |
-| **Real-time**            | Socket.IO Client               | Live job status updates                |
-| **Backend**              | Express 5 + TypeScript         | REST API server                        |
-| **Database**             | MongoDB via Mongoose           | Assignment persistence                 |
-| **Job Queue**            | BullMQ                         | Background AI generation jobs          |
-| **Cache / Queue Broker** | Redis (ioredis)                | BullMQ transport layer                 |
-| **AI Model**             | Groq (LLaMA 3.3 70B Versatile) | Exam paper generation                  |
-| **Output Validation**    | Zod + jsonrepair               | Parse and validate AI JSON output      |
-| **File Storage**         | Cloudinary                     | Reference file upload (PDF/images)     |
-| **PDF Generation**       | PDFKit                         | Server-side PDF creation               |
-| **WebSockets**           | Socket.IO                      | Bi-directional job status push         |
-| **Dev Server**           | ts-node-dev                    | Hot-reload TypeScript development      |
+- `/api/auth/[...all]` is mounted through `getAuth().handler`.
+- Email/password is always enabled (minimum 8 characters).
+- Google is enabled only when both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set; otherwise the button is hidden.
+- Sessions are database-backed; cookie caching is disabled so workspace switches are immediate.
+- `BETTER_AUTH_SECRET` must be at least 32 characters.
+
+### Personal workspace provisioning
+
+`provisionPersonalWorkspace` runs in a transaction under a per-user advisory lock:
+
+1. Reuses the user's first membership if one exists.
+2. Creates an `organization` + owner `member`.
+3. Sets `app.workspace_id` to the new organization.
+4. Creates `credit_accounts` with `INITIAL_CREDITS` and the grant ledger row.
 
 ---
 
-## Full Request Flow
+## Row-Level Security
 
-### 1. Assignment Creation
+Migration `drizzle/0002_rls_tenant_isolation.sql` enables and forces RLS on:
 
-```
-User fills StepOne (question types, marks, file)
-    → File uploaded to Cloudinary via /api/upload (multer memory storage)
-    → fileUrl returned and stored in form state
+`papers`, `paper_versions`, `generation_runs`, `run_events`, `credit_accounts`, `credit_ledger`.
 
-User fills StepTwo (school name, class, subject, meta)
-    → POST /api/assignments
-        → Assignment document created in MongoDB (status: "pending")
-        → addGenerationJob() pushes job ID to BullMQ Redis queue
-        → 201 response returned immediately (non-blocking)
+Policies compare `workspace_id` with:
 
-User is redirected to /assignments/:id
-    → Frontend fetches full assignment record
-    → Socket.IO joins room = assignmentId
-    → Polling fallback starts (every 4s) if socket hasn't resolved status
+```sql
+nullif(current_setting('app.workspace_id', true), '')::uuid
 ```
 
-### 2. Background Generation
+`run_events` is scoped through its parent `generation_runs` row. With no setting, the predicate is `NULL`, so no rows are visible or writable.
 
-```
-BullMQ Worker picks up job
-    → Assignment status set to "processing"
-    → Socket.IO emits job:status { status: "processing" } to room
-    → generatePaper() called:
-        → Builds structured prompt with topic, question types, marks
-        → Groq API call (LLaMA 3.3 70B, response_format: json_object)
-        → Raw JSON response cleaned and parsed
-        → Zod schema validates structure
-        → jsonrepair used as fallback for malformed JSON
-        → Questions enriched with sequential numbering and section totals
-    → Assignment updated: status "done", result saved
-    → Socket.IO emits job:status { status: "done", result }
+### Use a least-privilege runtime role
 
-Worker failure:
-    → BullMQ retries up to 3 times (exponential backoff: 1s base)
-    → On final failure: status set to "failed", socket notified
+Neon's default owner role joins `neon_superuser` and **bypasses RLS**. Create a separate runtime role and use its connection string for `DATABASE_URL`:
+
+```sql
+CREATE ROLE vedaai_app LOGIN PASSWORD '<strong-password>' NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO vedaai_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO vedaai_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO vedaai_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO vedaai_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO vedaai_app;
 ```
 
-### 3. PDF Download
+Re-run the grants (or rely on the default privileges above) after every migration that adds tables.
 
-```
-GET /api/assignments/:id/pdf
-    → Assignment fetched from MongoDB
-    → PDFKit document streamed directly to response
-    → Header block: school, subject, class, time, marks, instructions
-    → Per-section rendering:
-        → MCQ: 2-column option grid with (A)(B)(C)(D) layout
-        → Non-MCQ: inline marks label, full-width text
-    → Answer key appended on a new page
-    → PDF piped to res (no temp file on disk)
-```
+Use the owner connection string only for migrations (`MIGRATION_DATABASE_URL`). The app role remains subject to RLS; the owner does not. Application-level workspace scoping is still mandatory and is enforced in every repository call.
 
 ---
 
-## Project Structure
+## Rate limiting
 
-```
-vedaai/
-├── backend/
-│   └── src/
-│       ├── config/
-│       │   ├── db.ts           # Mongoose connection
-│       │   ├── env.ts          # Zod-validated env schema
-│       │   └── redis.ts        # ioredis client (TLS-aware)
-│       ├── middlewares/
-│       │   ├── asyncHandler.ts # Wraps async routes, forwards errors
-│       │   └── errorHandler.ts # Global Express error handler
-│       ├── models/
-│       │   └── Assignment.ts   # Mongoose schema + document interface
-│       ├── queues/
-│       │   ├── assignmentQueue.ts   # BullMQ Queue definition
-│       │   └── assignmentWorker.ts  # BullMQ Worker (conditionally loaded)
-│       ├── routes/
-│       │   ├── assignment.route.ts  # CRUD routes
-│       │   ├── pdf.route.ts         # PDF generation route
-│       │   └── upload.route.ts      # Cloudinary file upload
-│       ├── services/
-│       │   └── ai.service.ts   # Groq prompt, parse, validate, enrich
-│       └── types/
-│           └── assignment.types.ts  # Shared TypeScript interfaces
-│
-└── frontend/
-    └── src/
-        ├── app/                # Next.js App Router pages
-        ├── components/
-        │   ├── assignments/    # Paper, Card, StepOne, StepTwo, etc.
-        │   ├── layout/         # Sidebar, Topbar
-        │   └── ui/             # Button, Counter, FileUpload, Spinner
-        ├── features/assignments/
-        │   ├── api.ts          # Axios calls
-        │   ├── constants.ts    # Question types, poll interval
-        │   ├── form-schema.ts  # Zod schema with date normalization
-        │   └── utils.ts        # Date formatting, totals, status check
-        ├── hooks/
-        │   └── useAssignmentSocket.ts  # Socket.IO subscription hook
-        ├── store/
-        │   └── assignmentStore.ts      # Zustand global state
-        └── types/
-            └── assignment.types.ts     # Shared frontend types
-```
+| Surface | Limit |
+|---|---|
+| `/api/auth/**` | 20 requests / 60s per IP |
+| `POST /api/assignments` | 20 / hour per workspace |
+| `POST /api/assignments/:id/generate` | 5 / 60s per workspace, 100 / day per workspace, 20 / 60s per IP |
+| `GET /api/assignments/:id/pdf` | 60 / 60s per workspace, 30 / 60s per IP |
 
----
+Failures return `429` with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. If Upstash is not configured on a Vercel production deployment, requests fail closed with `503 RATE_LIMIT_UNAVAILABLE`; local development uses an in-memory limiter. A transient Upstash error also fails closed in production and falls back to memory locally.
 
-## Security & Validation
+## Security headers & CSP
 
-### Environment Variables
+`src/proxy.ts` adds a per-request nonce and a strict CSP:
 
-All environment variables are validated at startup using a **Zod schema** (`src/config/env.ts`). The server exits immediately with a descriptive error if any required variable is missing or malformed — no silent failures.
+- `script-src 'self' 'nonce-…' 'strict-dynamic'` (Next applies the nonce to framework and page scripts).
+- `style-src 'self' 'unsafe-inline'` for editor progress styles, anchors, and Next/font.
+- `worker-src 'self' blob:` for the `pdfjs-dist` extraction worker.
+- `img-src` allows Google profile images; `connect-src` allows Groq/Upstash/Google OAuth.
+- `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, `form-action` limited to self + Google.
+- `next.config.ts` adds `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `X-Frame-Options`, and COOP.
+- CSP nonces require dynamic rendering, so the root layout is `force-dynamic`.
 
-```typescript
-const envSchema = z.object({
-  MONGO_URI: z.string(),
-  REDIS_URL: z.string(),
-  GROQ_API_KEY: z.string(),
-  // ...
-});
-```
+Request bodies are streamed with a **512 KB** cap (auth: 32 KB) and a 15s read deadline; oversized payloads return `413 PAYLOAD_TOO_LARGE`, invalid JSON `400`, and rate limits `429`.
 
-### Input Validation (Backend)
+## Observability & health
 
-- All route inputs pass through Mongoose schema validation before being persisted.
-- File uploads are validated by **MIME type allowlist** (`application/pdf`, `image/jpeg`, `image/png`) in Multer's `fileFilter` — extension spoofing is rejected.
-- File size is capped at **10MB** server-side.
-- Files are processed **in-memory only** (Multer `memoryStorage`) — nothing touches the server's disk before being streamed to Cloudinary.
+- Every response carries `x-request-id`; proxy access logs, API errors, generation start/section/complete/failure, credit reserve/complete/refund, and health checks emit single-line JSON.
+- Sensitive fields (`syllabus`, `prompt`, `raw`, `token`, `password`, `cookie`, `authorization`, API keys) are redacted before serialization.
+- `/api/health` probes Postgres with a 2.5s deadline and Upstash with a 2s deadline. It returns `{status, checks:{database,rateLimit}, timestamp, requestId}` and never exposes connection strings. Postgres failure (or missing Upstash in production) returns `503`.
 
-### Input Validation (Frontend)
+## Browser E2E, mobile & accessibility
 
-- All form fields are validated with **Zod** before submission via React Hook Form.
-- Due dates are normalized using a locale-safe parser that handles `YYYY-MM-DD`, `DD-MM-YYYY`, and slash-separated formats, then verified to be non-past before sending.
-- The Zod schema `transform()` step converts the date string to a clean ISO string before it leaves the client.
+`npm run e2e` drives the production build with Chromium. It requires a migrated Postgres, `DATABASE_URL`, and `BETTER_AUTH_SECRET`; the Playwright `webServer` starts the app on `:3100` with `AI_MOCK_MODE=true`. Run `npm run build` first (or set `PLAYWRIGHT_BASE_URL` to an already-running server). One-time browser install: `npx playwright install chromium`.
 
-### AI Output Validation
+- Desktop 1440×900: sign up → blueprint template → streaming generation → inline edit/save → save-to-bank + insert → preview student/answer-key PDFs (with real downloads).
+- Mobile 390×844: the same flow plus zero horizontal overflow and a check that every visible `button`/`input`/`select`/`textarea` is at least 44×44.
+- Drawers trap focus, reclaim escaped focus, and close on Escape.
+- `@axe-core/playwright` scans `/sign-in`, `/blueprints`, `/assignments/create`, and the editor with WCAG 2.1 A/AA tags and requires zero violations.
+- The creation flow uploads a generated PDF to exercise the `pdfjs-dist` worker under CSP.
 
-AI responses are untrusted by default. The pipeline applies three layers of defense:
+## Chaos & concurrency
 
-1. `response_format: { type: "json_object" }` — instructs Groq to return valid JSON only.
-2. **jsonrepair** — attempts to fix common LLM JSON issues (trailing commas, unquoted keys) before parsing.
-3. **Zod schema parse** — enforces the exact structure (`sections → questions → text/difficulty/marks/answer`) with strict enum validation on `difficulty`.
+`npm run verify:phase4` checks:
 
-If any layer fails, the job throws, BullMQ retries up to 3 times, and ultimately marks the assignment as `"failed"`.
+- Concurrent `PATCH /api/assignments/[id]` with the same `expectedVersion` → one `200`, one `409`.
+- Double-click single-question regeneration → one `200`, one `409`, only the target changes.
+- Client abort mid-SSE → the run reaches a terminal state, releases its lease, persists one version, and completes the credit reservation.
+- Oversized JSON → `413 PAYLOAD_TOO_LARGE`.
+- CSP/security headers, correlated request IDs, health connectivity, and RLS fail-closed behavior.
 
-### PDF Generation
-
-- Assignment title is sanitized with a regex (`/[^a-z0-9\s-]/gi`) before use in the `Content-Disposition` filename header, preventing header injection.
-- PDF is streamed directly via `doc.pipe(res)` — no temp files are written.
-
-### CORS
-
-CORS is configured with an explicit `CLIENT_URL` origin allowlist — wildcard origins are not used.
-
-### Error Handling
-
-All async route handlers are wrapped in `asyncHandler` which forwards thrown errors to Express's centralized `errorHandler` middleware. No raw stack traces are leaked to API consumers.
+Production rollout steps, Neon role SQL, env vars per environment, and Google redirect URIs live in [`DEPLOYMENT.md`](./DEPLOYMENT.md).
 
 ---
 
-## Local Development
+## Local setup
 
-### Prerequisites
-
-- Node.js >= 20
-- MongoDB (local or Atlas)
-- Redis (local or Upstash/Redis Cloud)
-- Groq API key — [console.groq.com](https://console.groq.com)
-- Cloudinary account
-
-### 1. Clone and install
+Requirements: Node.js **>= 20.9**, Neon Postgres, Groq API key. Upstash is optional locally.
 
 ```bash
-git clone https://github.com/your-org/vedaai.git
-cd vedaai
-
-# Install backend deps
-cd backend && npm install
-
-# Install frontend deps
-cd ../frontend && npm install
+npm install
+cp .env.example .env.local      # PowerShell: Copy-Item .env.example .env.local
 ```
 
-### 2. Configure environment
+Fill in:
 
-```bash
-# In /backend, copy the example and fill in your values
-cp .env.example .env
+```dotenv
+DATABASE_URL=postgres://vedaai_app:...@host/db?sslmode=require
+MIGRATION_DATABASE_URL=postgres://owner:...@host/db?sslmode=require
+GROQ_API_KEY=gsk_...
+BETTER_AUTH_SECRET=<openssl rand -base64 32>
+BETTER_AUTH_URL=http://localhost:3000
 ```
 
-See [Environment Variables](#environment-variables) below for all required keys.
-
-### 3. Run the backend
-
-The API server and the worker can run as a single process locally:
+Then:
 
 ```bash
-cd backend
-RUN_ASSIGNMENT_WORKER=true npm run dev
-```
-
-Or run them separately in two terminals:
-
-```bash
-# Terminal 1 — API server only
-npm run dev
-
-# Terminal 2 — Worker only
-RUN_ASSIGNMENT_WORKER=true npm run dev
-```
-
-### 4. Run the frontend
-
-```bash
-cd frontend
-# Create .env.local
-echo "NEXT_PUBLIC_API_URL=http://localhost:4000" > .env.local
+npm run db:migrate
 npm run dev
 ```
 
-The app is available at `http://localhost:3000`.
+Open `http://localhost:3000`, create an account, and you land in a provisioned workspace.
 
-### 5. Build for production
+### Environment variables
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | yes | Runtime connection (least-privilege role; RLS applies) |
+| `MIGRATION_DATABASE_URL` | migrations | Owner connection used by Drizzle Kit |
+| `GROQ_API_KEY` | yes | Groq inference key |
+| `GROQ_MODEL` | no | Defaults to `llama-3.3-70b-versatile` |
+| `BETTER_AUTH_SECRET` | yes | Session signing secret, min 32 chars |
+| `BETTER_AUTH_URL` | yes | Public app URL (e.g. `https://vedaai.app`) |
+| `TRUSTED_ORIGINS` | no | Extra comma-separated origins |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | no | Enables Google OAuth |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | prod | Distributed rate limiting |
+| `INITIAL_CREDITS` | no | Credits granted per new workspace (default `50`) |
+| `CREDIT_COST` | no | Credits per generation (default `1`) |
+| `GENERATE_DAILY_LIMIT` | no | Generations per workspace per day (default `100`) |
+| `AI_MOCK_MODE` | test only | Deterministic AI provider for E2E/chaos; never enable in production |
+| `AI_MOCK_DELAY_MS` | test only | Per-chunk delay for streaming/disconnect tests (default `0`) |
+
+### Scripts
+
+| Script | Action |
+|---|---|
+| `npm run dev` / `build` / `start` | Next.js |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
+| `npm run db:generate` | Generate a Drizzle migration |
+| `npm run db:migrate` | Apply migrations with `MIGRATION_DATABASE_URL` |
+| `npm run db:push` | Push schema directly (prototypes only) |
+| `npm run db:studio` | Drizzle Studio |
+| `npm run verify:phase2` | Cross-tenant + RLS + rate-limit integration suite |
+| `npm run verify:phase3` | Blueprint, edit/version, question-bank, single-question regen suite |
+| `npm run verify:phase4` | CSP/health/concurrency/SSE-disconnect chaos suite |
+| `npm run e2e` | Playwright desktop, mobile, and axe-core WCAG suite |
+| `npm run e2e:headed` | Playwright with a visible browser |
+
+---
+
+## API
+
+| Method | Route | Access |
+|---|---|---|
+| `*` | `/api/auth/[...all]` | Public, IP rate limited |
+| `GET` | `/api/workspaces` | Session |
+| `POST` | `/api/workspaces` | Session |
+| `POST` | `/api/workspaces/switch` | Session + membership |
+| `GET` | `/api/assignments` | Session, workspace-scoped |
+| `POST` | `/api/assignments` | Session, credit reservation |
+| `GET` | `/api/assignments/:id` | Owner workspace only |
+| `PATCH` | `/api/assignments/:id` | Owner workspace; versioned content save |
+| `DELETE` | `/api/assignments/:id` | Owner workspace only |
+| `POST` | `/api/assignments/:id/regenerate` | Owner workspace only |
+| `POST` | `/api/assignments/:id/generate` | Owner workspace, burst + daily limits |
+| `POST` | `/api/assignments/:id/questions/:qid/regenerate` | Owner workspace, 10/min + daily limit |
+| `GET` | `/api/runs/:id/events` | Owner workspace only |
+| `GET` | `/api/assignments/:id/pdf` | Owner workspace, IP limit |
+| `GET` | `/api/blueprints` | Session, workspace-scoped |
+| `POST` | `/api/blueprints` | Session, workspace-scoped |
+| `GET` | `/api/blueprints/:id` | Owner workspace only |
+| `PATCH` | `/api/blueprints/:id` | Owner workspace only |
+| `DELETE` | `/api/blueprints/:id` | Owner workspace only |
+| `GET` | `/api/question-bank` | Session, workspace-scoped search |
+| `POST` | `/api/question-bank` | Session, workspace-scoped |
+| `DELETE` | `/api/question-bank/:id` | Owner workspace only |
+| `GET` | `/api/credits` | Session, active workspace |
+| `GET` | `/api/health` | Public liveness probe |
+
+Unauthenticated requests return `401`. Cross-workspace resource access returns `404` so existence is not leaked.
+
+---
+
+## Verification
+
+`npm run verify:phase2` against a running app and database. It confirms:
+
+- unauthenticated list/generate/PDF return `401`;
+- two users' assignments are mutually invisible for read, regenerate, generate, event stream, and PDF;
+- the student PDF is smaller than the answer-key PDF and the key is never in the student variant;
+- direct DB access without `app.workspace_id` returns zero rows, and with the setting returns only matching rows;
+- workspace creation, switching, and re-scoping work;
+- the generation burst limit returns `429` with all four rate-limit headers;
+- the Google button is hidden when OAuth env vars are absent.
+
+Last run: **37/37 checks passed** on a local Postgres 16 instance with a `NOBYPASSRLS` app role.
+
+To run it yourself, start the app and provide both database URLs:
 
 ```bash
-# Backend
-cd backend && npm run build && npm start
-
-# Frontend
-cd frontend && npm run build && npm start
+BASE_URL=http://localhost:3000 \
+VERIFY_DATABASE_URL="<owner connection string>" \
+VERIFY_APP_DATABASE_URL="<app-role connection string>" \
+npm run verify:phase2
 ```
 
+### Phase 3 suite
+
+`npm run verify:phase3` (with `AI_MOCK_MODE=true` on the server) confirms:
+
+- blueprints are created/listed/updated and are invisible across workspaces;
+- inline edits create `paper_versions` v2 with recalculated totals and preserve non-target questions;
+- bank questions are isolated per workspace and can be inserted into another paper as a new version;
+- single-question regeneration changes only the target question, keeps marks/totals, and is rate limited with `Retry-After` / `X-RateLimit-*`;
+- student vs answer-key PDF separation still holds;
+- RLS fails closed for `blueprints` and `question_bank` without a workspace context.
+
+Last run: **36/36 checks passed** on the same Postgres 16 + `NOBYPASSRLS` setup.
+
+### Phase 4 suite
+
+`npx playwright test` against the production build:
+
+- **3/3 passed**: desktop flow, mobile 390×844 layout/touch targets, and axe-core WCAG 2.1 AA across `/sign-in`, `/blueprints`, `/assignments/create`, and `/assignments/[id]`.
+- Mobile checks enforce `document.documentElement.scrollWidth <= window.innerWidth` and every visible button/input/select/textarea at ≥44×44 CSS px.
+- Drawer focus trap + Escape dismissal pass.
+- The flow uploads a real PDF to exercise the `pdfjs-dist` worker under the CSP.
+
+`npm run verify:phase4`:
+
+- **20/20 passed**: CSP nonce/worker/object directives, security headers, request IDs, health DB probe without leaked connection strings, concurrent PATCH 409, double-click regeneration 409, 413 payload cap, SSE disconnect terminal cleanup, ledger completion, and RLS fail-closed.
+
+Both suites ran against the same local Postgres 16 instance with the `vedaai_app` `NOBYPASSRLS` role; the container was removed afterward.
+
 ---
 
-## Environment Variables
+## Phase 4 security posture
 
-### Backend (`backend/.env`)
+- Better Auth sessions, org membership checks, and workspace-scoped repositories.
+- RLS on all nine tenant tables (papers, versions, runs, events, credits, blueprints, blueprint sections, question bank), forced and fail-closed.
+- Nonce-based CSP with `strict-dynamic`; HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP, and frame denial.
+- Zod validation on every request, 512 KB body caps, 15s body deadlines, and strict AI output schemas (no `jsonrepair`).
+- Versioned edits with optimistic concurrency (`expectedVersion`) and server-side total recalculation.
+- Atomic credit reservation with refund-on-failure; terminal cleanup verified after client disconnect.
+- Auth, generation, creation, PDF, edit, blueprint, bank, and single-question regeneration limits with standard headers.
+- Answer keys and marking schemes only in the explicit answer-key PDF variant.
+- Structured JSON logs redact syllabus/prompt/token/cookie fields; health never exposes connection strings.
+- Public liveness probe does not touch tenant tables.
 
-| Variable                | Required | Description                                            |
-| ----------------------- | -------- | ------------------------------------------------------ |
-| `PORT`                  | No       | HTTP port (default: `4000`)                            |
-| `MONGO_URI`             | Yes      | MongoDB connection string                              |
-| `REDIS_URL`             | Yes      | Redis connection string (supports `rediss://` for TLS) |
-| `GROQ_API_KEY`          | Yes      | Groq API key for LLaMA inference                       |
-| `CLIENT_URL`            | Yes      | Frontend origin for CORS and Socket.IO                 |
-| `CLOUDINARY_CLOUD_NAME` | Yes      | Cloudinary cloud name                                  |
-| `CLOUDINARY_API_KEY`    | Yes      | Cloudinary API key                                     |
-| `CLOUDINARY_API_SECRET` | Yes      | Cloudinary API secret                                  |
-| `RUN_ASSIGNMENT_WORKER` | No       | Set to `"true"` to start the BullMQ worker in-process  |
-
-### Frontend (`frontend/.env.local`)
-
-| Variable              | Required | Description                                      |
-| --------------------- | -------- | ------------------------------------------------ |
-| `NEXT_PUBLIC_API_URL` | Yes      | Backend base URL (e.g. `https://api.vedaai.com`) |
-
----
-
-## Best Practices Applied
-
-### Backend
-
-- **Async error propagation** — `asyncHandler` wraps every route; no unhandled promise rejections in route handlers.
-- **Graceful job retries** — BullMQ configured with 3 attempts and exponential backoff; failed jobs emit socket events and update DB status atomically.
-- **Non-blocking API** — The POST `/assignments` endpoint returns in milliseconds; AI generation happens entirely in the background worker.
-- **Lazy queue import** — `assignmentQueue` is dynamically imported inside route handlers so Redis is only connected when needed, not on every cold start.
-- **Streamed PDF** — PDFKit pipes directly to the HTTP response; no intermediate file on disk, no memory buffer for large documents.
-- **In-memory file handling** — Multer uses `memoryStorage`; uploaded files never hit the server filesystem.
-- **TLS-aware Redis** — `ioredis` client detects `rediss://` scheme and enables TLS automatically.
-- **Structured logging** — Errors logged with method, path, status code, and message for easy debugging.
-
-### Frontend
-
-- **Optimistic socket + polling fallback** — Socket.IO provides instant updates; a 4-second polling loop acts as a safety net if the socket connection drops.
-- **Store seeding with caution** — The detail page only seeds from the Zustand store if the stored record already has `result`, preventing a stale-data flash on first load.
-- **Type-safe API layer** — All API functions are fully typed; response shapes match the shared `IAssignment` interface.
-- **Progressive upload UX** — File upload shows a live progress bar via Axios `onUploadProgress`.
-- **Locale-safe date parsing** — The form schema handles `YYYY-MM-DD`, `DD-MM-YYYY`, and `/`-separated formats across browser locales before validating and transforming to ISO 8601.
-- **Print support** — `print-hidden` utility class hides nav, sidebar, and action buttons for clean paper printing; `body` background is overridden to `#ffffff` in print media.
-- **Responsive layout** — Two distinct layouts (mobile/desktop) within the same component tree, driven by `useIsMobile` and Tailwind breakpoints.
-
-That's all for this project. Thankyou 💛
+All four phases are complete. Ongoing product work (not launch blockers): email verification/invitations, billing/SCIM, and larger-scale load testing.
