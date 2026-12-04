@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #111111;
+  --color-secondary: #5c5c5c;
+  --color-muted: #636363;
+  --color-border: #efefef;
+  --color-border-strong: #e5e5e5;
+  --color-surface: #ffffff;
+  --color-surface-raised: #fafafa;
+  --color-surface-subtle: #e6e6e6;
+  --color-background: #f3f1ee;
+  --color-orange: #ef7d57;
+  --color-danger: #dc2626;
+  --color-success: #16a34a;
+  --color-success-strong: #166534;
+
+  --sidebar-width: 304px;
+  --topbar-height: 56px;
+  --shell-gap: 12px;
+  --shell-pad: 12px;
+
+  --font-sans: var(--font-bricolage), system-ui, sans-serif;
+  --font-inter: var(--font-inter), Inter, sans-serif;
+
+  --radius-sm: 8px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-full: 999px;
+  --shadow-soft: 0px 16px 48px 0px rgba(0, 0, 0, 0.12);
+  --shadow-card: 0px 32px 48px 0px rgba(0, 0, 0, 0.2);
+  --shadow-topbar: 0px 16px 48px 0px rgba(0, 0, 0, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: linear-gradient(180deg, #eeeeee 0%, #dadada 100%);
+  background-attachment: fixed;
+  color: var(--color-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+@media print {
+  body {
+    background: #ffffff;
+  }
+
+  .print-hidden {
+    display: none !important;
+  }
+}
