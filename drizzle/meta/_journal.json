@@ -8,6 +8,20 @@
       "when": 1796390715573,
       "tag": "0000_lovely_tomas",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796393087000,
+      "tag": "0001_smart_sheva_callister",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796393103516,
+      "tag": "0002_rls_tenant_isolation",
+      "breakpoints": true
     }
   ]
 }
