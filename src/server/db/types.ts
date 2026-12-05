@@ -43,11 +43,20 @@ export interface StoredQuestion {
   rubric?: string;
 }
 
+export interface SourceRef {
+  documentId: string;
+  documentTitle: string;
+  pageStart: number;
+  pageEnd: number;
+  heading: string;
+}
+
 export interface StoredSection {
   title: string;
   instruction: string;
   totalMarks: number;
   questions: StoredQuestion[];
+  sourceRefs?: SourceRef[];
 }
 
 export interface StoredPaper {

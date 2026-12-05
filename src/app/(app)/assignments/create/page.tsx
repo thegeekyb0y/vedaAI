@@ -5,8 +5,13 @@ export const dynamic = "force-dynamic";
 export default async function CreateAssignmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ blueprint?: string }>;
+  searchParams: Promise<{ blueprint?: string; source?: string }>;
 }) {
-  const { blueprint } = await searchParams;
-  return <CreateAssignmentClient blueprintId={blueprint} />;
+  const { blueprint, source } = await searchParams;
+  return (
+    <CreateAssignmentClient
+      blueprintId={blueprint}
+      initialSourceId={source}
+    />
+  );
 }

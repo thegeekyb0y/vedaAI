@@ -514,3 +514,111 @@ export type BlueprintRow = typeof blueprints.$inferSelect;
 export type BlueprintSectionRow = typeof blueprintSections.$inferSelect;
 export type QuestionBankRow = typeof questionBank.$inferSelect;
 
+/* ── Source library: documents, passages, assignment links ─────────────── */
+
+export const sourceStatus = pgEnum("source_status", [
+  "processing",
+  "ready",
+  "failed",
+]);
+
+export const sourceDocuments = pgTable(
+  "source_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id").notNull(),
+    title: text("title").notNull(),
+    fileName: text("file_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    subject: text("subject").notNull().default(""),
+    grade: text("grade").notNull().default(""),
+    pageCount: integer("page_count").notNull().default(0),
+    charCount: integer("char_count").notNull().default(0),
+    chunkCount: integer("chunk_count").notNull().default(0),
+    status: sourceStatus("status").notNull().default("ready"),
+    errorMessage: text("error_message"),
+    createdBy: uuid("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("source_documents_workspace_created_idx").on(
+      table.workspaceId,
+      table.createdAt,
+    ),
+    index("source_documents_workspace_subject_idx").on(
+      table.workspaceId,
+      table.subject,
+    ),
+    index("source_documents_workspace_status_idx").on(
+      table.workspaceId,
+      table.status,
+    ),
+  ],
+);
+
+export const sourceChunks = pgTable(
+  "source_chunks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id").notNull(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => sourceDocuments.id, { onDelete: "cascade" }),
+    chunkIndex: integer("chunk_index").notNull(),
+    pageStart: integer("page_start").notNull(),
+    pageEnd: integer("page_end").notNull(),
+    heading: text("heading").notNull().default(""),
+    content: text("content").notNull(),
+    charCount: integer("char_count").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("source_chunks_document_chunk_uq").on(
+      table.documentId,
+      table.chunkIndex,
+    ),
+    index("source_chunks_workspace_idx").on(table.workspaceId),
+    index("source_chunks_document_idx").on(table.documentId),
+  ],
+);
+
+export const assignmentSources = pgTable(
+  "assignment_sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id").notNull(),
+    paperId: uuid("paper_id")
+      .notNull()
+      .references(() => papers.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => sourceDocuments.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("assignment_sources_paper_document_uq").on(
+      table.paperId,
+      table.documentId,
+    ),
+    index("assignment_sources_workspace_idx").on(table.workspaceId),
+    index("assignment_sources_paper_idx").on(table.paperId),
+    index("assignment_sources_document_idx").on(table.documentId),
+  ],
+);
+
+export type SourceDocumentRow = typeof sourceDocuments.$inferSelect;
+export type SourceChunkRow = typeof sourceChunks.$inferSelect;
+export type AssignmentSourceRow = typeof assignmentSources.$inferSelect;
+

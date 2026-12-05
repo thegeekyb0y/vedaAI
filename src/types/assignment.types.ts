@@ -1,3 +1,5 @@
+import type { SourceDocument, SourceRef } from "./source.types";
+
 export type BloomLevel = "Remember" | "Understand" | "Apply" | "Analyze";
 export type Difficulty = "Easy" | "Moderate" | "Challenging";
 export type AssignmentStatus = "pending" | "processing" | "done" | "failed";
@@ -48,6 +50,7 @@ export interface ISection {
   instruction: string;
   totalMarks: number;
   questions: IQuestion[];
+  sourceRefs?: SourceRef[];
 }
 
 export interface IGeneratedPaper {
@@ -94,6 +97,7 @@ export interface IAssignment {
   questionCount?: number;
   error?: AssignmentError;
   activeRun?: ActiveRun;
+  sources?: SourceDocument[];
   createdAt: string;
   updatedAt: string;
 }

@@ -14,6 +14,7 @@ export interface CreateAssignmentPayload {
   questionTypes: IQuestionTypeInput[];
   additionalInstructions?: string;
   syllabusText?: string;
+  sourceIds?: string[];
   paperMeta?: PaperMeta;
   idempotencyKey?: string;
 }

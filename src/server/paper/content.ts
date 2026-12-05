@@ -5,6 +5,7 @@ import type {
   BloomLevel,
   Difficulty,
   QuestionOption,
+  SourceRef,
   StoredPaper,
   StoredQuestion,
   StoredSection,
@@ -57,11 +58,22 @@ export const editableQuestionSchema = z
   })
   .strict();
 
+export const sourceRefSchema = z
+  .object({
+    documentId: z.string().uuid(),
+    documentTitle: z.string().trim().min(1).max(200),
+    pageStart: z.number().int().min(1).max(10_000),
+    pageEnd: z.number().int().min(1).max(10_000),
+    heading: z.string().trim().max(200),
+  })
+  .strict();
+
 export const editableSectionSchema = z
   .object({
     title: z.string().trim().min(1).max(120),
     instruction: z.string().trim().max(500).optional().default(""),
     totalMarks: z.number().optional(),
+    sourceRefs: z.array(sourceRefSchema).max(20).optional(),
     questions: z.array(editableQuestionSchema).min(1).max(50),
   })
   .strict();
@@ -86,6 +98,7 @@ interface QuestionLike {
 interface SectionLike {
   title: string;
   instruction?: string;
+  sourceRefs?: SourceRef[];
   questions: QuestionLike[];
 }
 
@@ -174,6 +187,7 @@ const normalizeSections = (
         title: section.title.trim(),
         instruction: section.instruction?.trim() || "Attempt all questions.",
         totalMarks: sectionMarks,
+        sourceRefs: section.sourceRefs?.length ? section.sourceRefs : undefined,
         questions,
       };
     },

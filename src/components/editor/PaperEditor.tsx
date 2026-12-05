@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  FileText,
   Library,
   Save,
   Settings2,
@@ -368,6 +369,23 @@ export const PaperEditor = ({
                       aria-label="Section instruction"
                       placeholder="Section instructions"
                     />
+                    {section.sourceRefs?.length ? (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {section.sourceRefs.map((ref, refIndex) => (
+                          <span
+                            key={`${ref.documentId}-${ref.pageStart}-${refIndex}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-800"
+                            title={`Grounded in ${ref.documentTitle}`}
+                          >
+                            <FileText size={10} />
+                            {ref.documentTitle} · p.{ref.pageStart}
+                            {ref.pageEnd > ref.pageStart
+                              ? `–${ref.pageEnd}`
+                              : ""}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-1">
                     <span className="mr-1 text-[11px] font-semibold text-secondary">

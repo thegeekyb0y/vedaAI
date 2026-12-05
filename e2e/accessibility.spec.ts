@@ -35,6 +35,9 @@ test("axe-core WCAG 2.1 AA: sign-in, blueprints, create, editor", async ({
   await page.goto("/blueprints");
   await assertNoA11yViolations(page, "blueprints");
 
+  await page.goto("/sources");
+  await assertNoA11yViolations(page, "sources");
+
   await page.goto("/assignments/create");
   await assertNoA11yViolations(page, "assignments/create");
 

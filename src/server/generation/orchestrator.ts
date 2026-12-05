@@ -18,7 +18,11 @@ import {
 } from "@/server/ai/schema";
 import { AppError, isAppError } from "@/server/errors";
 import { log } from "@/server/observability/logger";
-import type { StoredSection } from "@/server/db/types";
+import type { SourceRef, StoredSection } from "@/server/db/types";
+import {
+  retrievePassages,
+  type RetrievedPassage,
+} from "@/server/sources/retrieve";
 
 export type EmitEvent = (type: string, payload: unknown) => Promise<void>;
 
@@ -109,12 +113,63 @@ export const runGeneration = async (
       totalSections: plan.length,
     });
 
+    const retrievalQuery = [
+      paper.paperMeta?.subject,
+      paper.paperMeta?.className
+        ? `class ${paper.paperMeta.className}`
+        : "",
+      step.title,
+      step.type,
+      paper.additionalInstructions,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    let sourcePassages: RetrievedPassage[] = [];
+    try {
+      sourcePassages = await withWorkspaceTx(args.workspaceId, (tx) =>
+        retrievePassages(tx, {
+          workspaceId: args.workspaceId,
+          paperId: args.paperId,
+          query: retrievalQuery,
+          limit: 6,
+        }),
+      );
+    } catch (error) {
+      log("warn", "source_retrieval_failed", {
+        requestId: args.requestId,
+        workspaceId: args.workspaceId,
+        paperId: args.paperId,
+        runId: args.runId,
+        sectionIndex: index,
+        message: error instanceof Error ? error.message : "unknown",
+      });
+    }
+
+    const sourceRefs: SourceRef[] = sourcePassages.map((passage) => ({
+      documentId: passage.documentId,
+      documentTitle: passage.documentTitle,
+      pageStart: passage.pageStart,
+      pageEnd: passage.pageEnd,
+      heading: passage.heading,
+    }));
+
+    if (sourcePassages.length > 0) {
+      log("info", "source_passages_retrieved", {
+        requestId: args.requestId,
+        runId: args.runId,
+        sectionIndex: index,
+        count: sourcePassages.length,
+      });
+    }
+
     const generated = await generateSection({
       paper: {
         title: paper.title,
         paperMeta: paper.paperMeta,
         additionalInstructions: paper.additionalInstructions,
         syllabusText: paper.syllabusText,
+        sourcePassages,
       },
       plan: step,
       totalSections: plan.length,
@@ -126,6 +181,7 @@ export const runGeneration = async (
 
     const section: StoredSection = {
       ...generated,
+      sourceRefs: sourceRefs.length > 0 ? sourceRefs : undefined,
       questions: generated.questions.map((question) => ({
         ...question,
         questionNumber: (questionCounter += 1),

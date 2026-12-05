@@ -270,6 +270,25 @@ export const enforceCreateRateLimit = async (
     },
   ]);
 
+export const enforceSourceWriteRateLimit = async (
+  workspaceId: string,
+  ip: string,
+): Promise<LimitEvaluation> =>
+  enforceLimits([
+    {
+      bucket: "sources:write",
+      identifier: workspaceId,
+      limit: 40,
+      windowSeconds: 3_600,
+    },
+    {
+      bucket: "sources:ip",
+      identifier: ip,
+      limit: 30,
+      windowSeconds: 3_600,
+    },
+  ]);
+
 export const enforcePdfRateLimit = async (
   workspaceId: string,
   ip: string,

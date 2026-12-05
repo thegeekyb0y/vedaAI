@@ -8,14 +8,17 @@ import {
   type GenerationRunRow,
   type PaperRow,
   type PaperVersionRow,
+  type SourceDocumentRow,
 } from "./schema";
 import type { StoredPaper } from "./types";
 import { normalizeStoredPaper } from "@/server/paper/content";
+import { getSourcesForPaper } from "./sources";
 
 export interface PaperWithResult {
   paper: PaperRow;
   version: PaperVersionRow | null;
   activeRun: GenerationRunRow | null;
+  sources: SourceDocumentRow[];
 }
 
 export const listPapers = async (exec: DbExecutor, workspaceId: string) =>
@@ -70,9 +73,12 @@ export const getPaperById = async (
     .orderBy(desc(generationRuns.createdAt))
     .limit(1);
 
+  const sources = await getSourcesForPaper(exec, workspaceId, paper.id);
+
   return {
     paper,
     version,
+    sources,
     activeRun:
       activeRun &&
       (activeRun.status === "queued" || activeRun.status === "running")
@@ -125,6 +131,22 @@ export const toApiPaper = (row: PaperWithResult) => {
     additionalInstructions: row.paper.additionalInstructions,
     syllabusText: row.paper.syllabusText,
     paperMeta: row.paper.paperMeta,
+    sources: row.sources.map((source) => ({
+      id: source.id,
+      title: source.title,
+      fileName: source.fileName,
+      mimeType: source.mimeType,
+      sizeBytes: source.sizeBytes,
+      subject: source.subject,
+      grade: source.grade,
+      pageCount: source.pageCount,
+      charCount: source.charCount,
+      chunkCount: source.chunkCount,
+      status: source.status,
+      errorMessage: source.errorMessage,
+      createdAt: source.createdAt.toISOString(),
+      updatedAt: source.updatedAt.toISOString(),
+    })),
     status: row.paper.status,
     result: content ?? undefined,
     version: row.version?.version,

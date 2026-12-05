@@ -247,7 +247,7 @@ export const StepTwo = ({
           iconRight={<ArrowRight size={16} />}
           className="h-14 rounded-full bg-[#1d1d1d] px-9 text-[18px] font-medium hover:bg-[#1d1d1d]"
         >
-          Generate Assignment
+          Generate paper
         </Button>
       </div>
     </form>

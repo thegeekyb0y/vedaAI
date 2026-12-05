@@ -10,6 +10,10 @@ test("desktop educator flow: blueprint → generation → edit → bank → dual
 }) => {
   await signUp(page, "Desktop Teacher");
   await createPaperFromTemplate(page);
+
+  await expect(page.getByText("Grounded in").first()).toBeVisible();
+  await expect(page.getByText(/Syllabus · p\.1/).first()).toBeVisible();
+
   await editFirstQuestion(page);
 
   await page.getByRole("button", { name: "Save to bank" }).first().click();

@@ -2,13 +2,33 @@
 
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { RefreshCcw } from "lucide-react";
+import { FileText, RefreshCcw } from "lucide-react";
+import type { SourceDocument } from "@/types/source.types";
 import { PaperDocument } from "@/components/paper/PaperDocument";
 import { PaperWorkspace } from "@/components/editor/PaperWorkspace";
 import { Button } from "@/components/ui/Button";
 import { LoadingSpinner } from "@/components/ui/LoadingSpinner";
 import { isAssignmentActive } from "@/features/assignments/utils";
 import { useAssignmentStream } from "@/hooks/useAssignmentStream";
+
+const SourceBar = ({ sources }: { sources?: SourceDocument[] }) => {
+  if (!sources?.length) return null;
+
+  return (
+    <section className="flex flex-wrap items-center gap-2 rounded-[20px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-[11px] text-emerald-900">
+      <FileText size={14} />
+      <span className="font-semibold">Grounded in</span>
+      {sources.map((source) => (
+        <span
+          key={source.id}
+          className="rounded-full bg-white/80 px-2.5 py-1 font-medium"
+        >
+          {source.title} · {source.pageCount}p
+        </span>
+      ))}
+    </section>
+  );
+};
 
 export default function AssignmentDetailPage() {
   const params = useParams<{ id: string }>();
@@ -117,6 +137,8 @@ export default function AssignmentDetailPage() {
           </div>
         </section>
 
+        <SourceBar sources={assignment.sources} />
+
         {liveDraft && (
           <section className="rounded-[24px] border border-white/10 bg-[#1f1f1f] p-4 text-white">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/65">
@@ -164,6 +186,7 @@ export default function AssignmentDetailPage() {
             </p>
           </div>
         </section>
+        <SourceBar sources={assignment.sources} />
         <PaperDocument
           title={assignment.title}
           meta={assignment.paperMeta ?? null}

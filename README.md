@@ -2,7 +2,7 @@
 
 AI exam-paper generator for teachers. One Next.js 16 application, one Postgres database, one Vercel deployment.
 
-> **Status: Phase 4 complete.** Production hardening is in place: nonce-based CSP and security headers, structured JSON logs with correlated request IDs, Postgres/Upstash health probes, Playwright + axe-core browser E2E, and chaos/concurrency verification. See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the Vercel + Neon checklist.
+> **Status: Phase 4 complete + Source Library.** Papers are now built from a workspace source library with per-section passage retrieval and page citations. Production hardening is in place: nonce-based CSP and security headers, structured JSON logs with correlated request IDs, Postgres/Upstash health probes, Playwright + axe-core browser E2E, and chaos/concurrency verification. See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the Vercel + Neon checklist.
 
 ---
 
@@ -17,6 +17,8 @@ AI exam-paper generator for teachers. One Next.js 16 application, one Postgres d
 | Rate limits | Upstash Ratelimit (sliding window) + in-memory dev fallback |
 | AI | Groq `llama-3.3-70b-versatile`, streamed per section |
 | Streaming | SSE (POST stream + replayable GET stream) |
+| Sources | Workspace library, browser extraction, chunking, Postgres full-text + trigram retrieval |
+| Grounding | Per-section passage retrieval with page citations stored on each section |
 | Blueprints | Workspace-scoped sections, marks, Bloom distribution + starter templates |
 | Editor | Live preview, inline edit/reorder, immutable version saves, single-question regeneration |
 | Question bank | Workspace-scoped, pg_trgm search, save-and-insert flows |
@@ -37,6 +39,7 @@ Browser
   ├─ /api/workspaces               list / create workspaces
   ├─ /api/workspaces/switch        verify membership, update active session org
   │
+  ├─ /api/sources                  upload/list/delete source documents
   ├─ /api/blueprints               workspace-scoped blueprint CRUD
   ├─ /api/question-bank            search / save / delete reusable questions
   ├─ /api/assignments              auth → workspace scope → RLS transaction
@@ -52,6 +55,7 @@ Postgres
   organization · member · invitation
   papers · paper_versions · generation_runs · run_events
   blueprints · blueprint_sections · question_bank
+  source_documents · source_chunks · assignment_sources
   credit_accounts · credit_ledger
 ```
 
@@ -64,6 +68,7 @@ Postgres
 5. Workspace switching updates the session's `activeOrganizationId`; all repository queries re-scope on the next request.
 6. Every edit or single-question regeneration inserts a new immutable `paper_versions` row, recomputes section/paper totals server-side, and swaps `latest_version_id` in one transaction. `expectedVersion` provides optimistic concurrency.
 7. Blueprint sections carry Bloom distributions into the generation prompt; the question bank stores structured options, answers, rubrics, difficulty, and Bloom tags for reuse across papers.
+8. For every generated section, the retrieval service ranks the selected source chunks with Postgres full-text search and a trigram/substring fallback, injects the best passages into the prompt, and stores the cited document/page references on the section.
 
 ---
 
@@ -86,11 +91,20 @@ Postgres
 
 ---
 
+## Sources & retrieval
+
+- `/sources` is a workspace library. Upload PDF, TXT, or Markdown; text is extracted in the browser and only the extracted pages are sent to the API.
+- `POST /api/sources` chunks pages into roughly 1,200-character passages, stores them in `source_documents` / `source_chunks`, and builds a generated `tsvector`.
+- The assignment wizard is **Sources → Question plan → Paper details**. Selected sources are linked through `assignment_sources`.
+- During generation, each section runs a hybrid retrieval query: Postgres full-text ranking, a substring fallback, then one representative passage per source if nothing matches. Up to ~7,000 characters of passages are injected into the prompt.
+- Retrieved document/page references are stored on the section as `sourceRefs` and shown in the editor. Student and answer-key PDFs do not include internal source citations.
+- Original files are not stored. Deleting a source cascades its chunks and assignment links, but already-generated papers keep their content and citations.
+
 ## Row-Level Security
 
-Migration `drizzle/0002_rls_tenant_isolation.sql` enables and forces RLS on:
+Migrations `0002`, `0004`, and `0005` enable and force RLS on every tenant table:
 
-`papers`, `paper_versions`, `generation_runs`, `run_events`, `credit_accounts`, `credit_ledger`.
+`papers`, `paper_versions`, `generation_runs`, `run_events`, `credit_accounts`, `credit_ledger`, `blueprints`, `blueprint_sections`, `question_bank`, `source_documents`, `source_chunks`, `assignment_sources`.
 
 Policies compare `workspace_id` with:
 
@@ -160,7 +174,7 @@ Request bodies are streamed with a **512 KB** cap (auth: 32 KB) and a 15s read d
 - Mobile 390×844: the same flow plus zero horizontal overflow and a check that every visible `button`/`input`/`select`/`textarea` is at least 44×44.
 - Drawers trap focus, reclaim escaped focus, and close on Escape.
 - `@axe-core/playwright` scans `/sign-in`, `/blueprints`, `/assignments/create`, and the editor with WCAG 2.1 A/AA tags and requires zero violations.
-- The creation flow uploads a generated PDF to exercise the `pdfjs-dist` worker under CSP.
+- The creation flow uploads a generated PDF into the Source Library, waits for indexing, selects it, and verifies retrieval citations in the editor while exercising the `pdfjs-dist` worker under CSP.
 
 ## Chaos & concurrency
 
@@ -260,6 +274,10 @@ Open `http://localhost:3000`, create an account, and you land in a provisioned w
 | `POST` | `/api/assignments/:id/questions/:qid/regenerate` | Owner workspace, 10/min + daily limit |
 | `GET` | `/api/runs/:id/events` | Owner workspace only |
 | `GET` | `/api/assignments/:id/pdf` | Owner workspace, IP limit |
+| `GET` | `/api/sources` | Session, workspace-scoped library / search |
+| `POST` | `/api/sources` | Session, source write limit |
+| `GET` | `/api/sources/:id` | Owner workspace only |
+| `DELETE` | `/api/sources/:id` | Owner workspace, source write limit |
 | `GET` | `/api/blueprints` | Session, workspace-scoped |
 | `POST` | `/api/blueprints` | Session, workspace-scoped |
 | `GET` | `/api/blueprints/:id` | Owner workspace only |
@@ -318,7 +336,7 @@ Last run: **36/36 checks passed** on the same Postgres 16 + `NOBYPASSRLS` setup.
 - **3/3 passed**: desktop flow, mobile 390×844 layout/touch targets, and axe-core WCAG 2.1 AA across `/sign-in`, `/blueprints`, `/assignments/create`, and `/assignments/[id]`.
 - Mobile checks enforce `document.documentElement.scrollWidth <= window.innerWidth` and every visible button/input/select/textarea at ≥44×44 CSS px.
 - Drawer focus trap + Escape dismissal pass.
-- The flow uploads a real PDF to exercise the `pdfjs-dist` worker under the CSP.
+- The flow uploads a real PDF into the source library, indexes it, retrieves passages, and exercises the `pdfjs-dist` worker under the CSP.
 
 `npm run verify:phase4`:
 

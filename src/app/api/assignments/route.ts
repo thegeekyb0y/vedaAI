@@ -9,6 +9,7 @@ import {
 } from "@/server/db/papers";
 import { appendRunEvent, createRun } from "@/server/db/runs";
 import { reserveCredits } from "@/server/db/credits";
+import { linkSourcesToPaper } from "@/server/db/sources";
 import { withWorkspaceTx } from "@/server/db/workspace-tx";
 import { buildSectionPlan } from "@/server/ai/schema";
 import { createAssignmentSchema } from "@/server/validation/assignment";
@@ -99,6 +100,8 @@ export async function POST(request: Request) {
       if (!paper) {
         throw new AppError(500, "INTERNAL", "Could not create assignment");
       }
+
+      await linkSourcesToPaper(tx, workspaceId!, paper.id, input.sourceIds);
 
       const ledger = await reserveCredits(tx, workspaceId!, {
         amount: getEnv().CREDIT_COST,
