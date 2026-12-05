@@ -57,6 +57,10 @@ export const createAssignmentSchema = z
       .trim()
       .max(15000, "Syllabus text must be 15,000 characters or fewer")
       .default(""),
+    sourceIds: z
+      .array(z.string().uuid("Invalid source id"))
+      .max(5, "Select at most 5 sources")
+      .default([]),
     paperMeta: paperMetaSchema.optional(),
     idempotencyKey: z.string().min(8).max(100).optional(),
   })

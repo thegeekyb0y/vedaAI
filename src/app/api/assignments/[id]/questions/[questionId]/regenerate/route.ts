@@ -4,6 +4,7 @@ import { generationRuns, paperVersions, papers } from "@/server/db/schema";
 import { getPaperById, toApiPaper } from "@/server/db/papers";
 import { withWorkspaceTx } from "@/server/db/workspace-tx";
 import { generateSingleQuestion } from "@/server/ai/generate-question";
+import { retrievePassages } from "@/server/sources/retrieve";
 import {
   editableSectionSchema,
   normalizeEditablePaper,
@@ -139,6 +140,33 @@ export async function POST(request: Request, context: Context) {
       target.questionType ??
       loaded.paper.questionTypes[sectionIndex]?.type ??
       "Short Answer Questions";
+    const sectionTitle =
+      draft.content.sections[sectionIndex]?.title ?? "Section";
+    const retrievalQuery = [
+      loaded.paper.paperMeta?.subject,
+      loaded.paper.paperMeta?.className
+        ? `class ${loaded.paper.paperMeta.className}`
+        : "",
+      sectionTitle,
+      questionType,
+      parsed.data.hint,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    let sourcePassages: Awaited<ReturnType<typeof retrievePassages>> = [];
+    try {
+      sourcePassages = await withWorkspaceTx(auth.workspaceId, (tx) =>
+        retrievePassages(tx, {
+          workspaceId: auth.workspaceId,
+          paperId: parsedId.data,
+          query: retrievalQuery,
+          limit: 4,
+        }),
+      );
+    } catch {
+      sourcePassages = [];
+    }
 
     const generated = await generateSingleQuestion({
       paper: {
@@ -147,11 +175,11 @@ export async function POST(request: Request, context: Context) {
         additionalInstructions: loaded.paper.additionalInstructions,
         syllabusText: loaded.paper.syllabusText,
       },
-      sectionTitle:
-        draft.content.sections[sectionIndex]?.title ?? "Section",
+      sectionTitle,
       questionType,
       question: target,
       hint: parsed.data.hint,
+      sourcePassages,
       signal: AbortSignal.timeout(25_000),
     });
 
@@ -225,6 +253,29 @@ export async function POST(request: Request, context: Context) {
         (sum, question) => sum + question.marks,
         0,
       );
+
+      if (sourcePassages.length > 0) {
+        const refs = [
+          ...(section.sourceRefs ?? []),
+          ...sourcePassages.map((passage) => ({
+            documentId: passage.documentId,
+            documentTitle: passage.documentTitle,
+            pageStart: passage.pageStart,
+            pageEnd: passage.pageEnd,
+            heading: passage.heading,
+          })),
+        ];
+        const seen = new Set<string>();
+
+        section.sourceRefs = refs
+          .filter((ref) => {
+            const key = `${ref.documentId}:${ref.pageStart}:${ref.heading}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          })
+          .slice(0, 12);
+      }
 
       const totalMarks = next.sections.reduce(
         (sum, item) => sum + item.totalMarks,

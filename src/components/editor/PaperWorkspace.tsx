@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import toast from "react-hot-toast";
+import { FileText } from "lucide-react";
 import { PaperEditor } from "@/components/editor/PaperEditor";
 import { PaperPreviewDrawer } from "@/components/editor/PaperPreviewDrawer";
 import { QuestionBankDrawer } from "@/components/editor/QuestionBankDrawer";
@@ -171,6 +172,20 @@ export const PaperWorkspace = ({
 
   return (
     <>
+      {assignment.sources?.length ? (
+        <section className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-[11px] text-emerald-900">
+          <FileText size={14} />
+          <span className="font-semibold">Grounded in</span>
+          {assignment.sources.map((source) => (
+            <span
+              key={source.id}
+              className="rounded-full bg-white/80 px-2.5 py-1 font-medium"
+            >
+              {source.title} · {source.pageCount}p
+            </span>
+          ))}
+        </section>
+      ) : null}
       <PaperEditor
         title={assignment.title}
         meta={assignment.paperMeta ?? null}

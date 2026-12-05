@@ -1,10 +1,5 @@
-import { ComingSoon } from "@/components/ui/ComingSoon";
+import { redirect } from "next/navigation";
 
 export default function LibraryPage() {
-  return (
-    <ComingSoon
-      title="My Library"
-      message="Your library is being stocked with resources, past papers, and knowledge."
-    />
-  );
+  redirect("/sources");
 }

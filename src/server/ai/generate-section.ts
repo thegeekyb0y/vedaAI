@@ -21,6 +21,7 @@ import {
   mockSectionJson,
   splitForStreaming,
 } from "./mock";
+import type { RetrievedPassage } from "@/server/sources/retrieve";
 
 let client: Groq | null = null;
 
@@ -41,6 +42,7 @@ export interface GenerateSectionArgs {
     paperMeta: PaperMeta | null;
     additionalInstructions: string;
     syllabusText: string;
+    sourcePassages?: RetrievedPassage[];
   };
   plan: SectionPlan;
   totalSections: number;

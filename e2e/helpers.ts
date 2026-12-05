@@ -50,24 +50,22 @@ export const createPaperFromTemplate = async (page: Page) => {
   await page.waitForURL("**/assignments/create?blueprint=*");
 
   const pdf = await buildSyllabusPdf();
-  await page.locator('input[type="file"]').setInputFiles({
+  await page.locator('input[type="file"]').first().setInputFiles({
     name: "syllabus.pdf",
     mimeType: "application/pdf",
     buffer: pdf,
   });
-  await expect(
-    page.getByText(/characters will be sent as grounding context/),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/1 source selected/)).toBeVisible({
+    timeout: 60_000,
+  });
 
+  await page.getByRole("button", { name: "Continue to question plan" }).click();
   await page.locator('input[type="date"]:visible').fill("2026-12-31");
-  await page
-    .locator("button:visible")
-    .filter({ hasText: "Next" })
-    .click();
+  await page.getByRole("button", { name: "Paper details" }).click();
 
   await page.getByLabel("Subject").fill("Biology");
   await page.getByLabel("Class").fill("8");
-  await page.getByRole("button", { name: "Generate Assignment" }).click();
+  await page.getByRole("button", { name: "Generate paper" }).click();
   await page.waitForURL(/\/assignments\/[0-9a-f-]{36}$/);
 
   await expect(

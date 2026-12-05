@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import {
@@ -13,15 +13,12 @@ import {
   Minus,
   CalendarPlus,
 } from "lucide-react";
-import toast from "react-hot-toast";
 import { Button } from "@/components/ui/Button";
-import { FileUpload } from "@/components/ui/FileUpload";
 import {
   AssignmentCreateFormInput,
   assignmentCreateSchema,
   AssignmentCreateFormValues,
 } from "@/features/assignments/form-schema";
-import { extractSyllabusText } from "@/lib/extract-syllabus";
 import { QUESTION_TYPE_OPTIONS } from "@/features/assignments/constants";
 
 const defaultValues: AssignmentCreateFormValues = {
@@ -50,12 +47,6 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
     () => window.matchMedia("(max-width: 767px)").matches,
     () => false,
   );
-  const [extracting, setExtracting] = useState(false);
-  const [fileName, setFileName] = useState("");
-  const [extractError, setExtractError] = useState<string | null>(null);
-  const [charCount, setCharCount] = useState(0);
-  const [truncated, setTruncated] = useState(false);
-
   const {
     control,
     formState: { errors },
@@ -98,54 +89,6 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
     );
   }, [questionTypes]);
 
-  const handleSyllabusFile = async (file: File) => {
-    setExtractError(null);
-    setFileName(file.name);
-    setExtracting(true);
-    setCharCount(0);
-    setTruncated(false);
-
-    try {
-      const result = await extractSyllabusText(file);
-      setValue("syllabusText", result.text, {
-        shouldDirty: true,
-        shouldValidate: true,
-      });
-      setCharCount(result.text.length);
-      setTruncated(result.truncated);
-      toast.success("Syllabus text extracted");
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Could not read that file";
-      setExtractError(message);
-      setFileName("");
-      setValue("syllabusText", "", {
-        shouldDirty: true,
-        shouldValidate: true,
-      });
-      toast.error(message);
-    } finally {
-      setExtracting(false);
-    }
-  };
-
-  const syllabusStatus = (
-    <>
-      {charCount > 0 && (
-        <p className="text-xs text-secondary">
-          {charCount.toLocaleString()} characters will be sent as grounding
-          context.
-        </p>
-      )}
-      {truncated && (
-        <p className="text-xs text-amber-700">
-          The source was longer than 15,000 characters; only the first 15,000
-          were kept.
-        </p>
-      )}
-    </>
-  );
-
   return (
     <form onSubmit={handleSubmit(onNext)} className="space-y-0">
       <input type="hidden" {...register("title")} />
@@ -158,22 +101,12 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
           <div className="space-y-6">
             <div>
               <h2 className="text-lg font-semibold text-primary">
-                Assignment Details
+                Question plan
               </h2>
               <p className="mt-0.5 text-sm text-secondary">
-                Basic information about your assignment
+                Set sections, question counts, marks, and special instructions
               </p>
             </div>
-
-            <FileUpload
-              fileName={fileName}
-              isUploaded={charCount > 0}
-              statusText={extracting ? "Extracting text…" : undefined}
-              disabled={extracting}
-              error={extractError ?? undefined}
-              onFileSelect={(file) => void handleSyllabusFile(file)}
-            />
-            {syllabusStatus}
 
             <div className="space-y-2">
               <label className="text-sm font-semibold text-primary">
@@ -413,7 +346,7 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
             iconRight={<ArrowRight size={16} />}
             className="h-14 rounded-full bg-[#1d1d1d] px-9 text-[18px] font-medium hover:bg-[#1d1d1d]"
           >
-            Next
+            Paper details
           </Button>
         </div>
       </div>
@@ -431,22 +364,12 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
           <div className="space-y-5">
             <div>
               <h2 className="text-[18px] font-bold text-primary">
-                Assignment Details
+                Question plan
               </h2>
               <p className="mt-0.5 text-[13px] text-secondary">
-                Basic information about your assignment
+                Set sections, question counts, marks, and special instructions
               </p>
             </div>
-
-            <FileUpload
-              fileName={fileName}
-              isUploaded={charCount > 0}
-              statusText={extracting ? "Extracting text…" : undefined}
-              disabled={extracting}
-              error={extractError ?? undefined}
-              onFileSelect={(file) => void handleSyllabusFile(file)}
-            />
-            {syllabusStatus}
 
             <div className="space-y-1.5">
               <label className="text-[14px] font-bold text-primary">
@@ -697,7 +620,7 @@ export const StepOne = ({ onNext, onBack, initialData }: Props) => {
             iconRight={<ArrowRight size={15} />}
             className="h-12 flex-1 rounded-full bg-[#1d1d1d] text-[15px] font-medium hover:bg-[#1d1d1d]"
           >
-            Next
+            Paper details
           </Button>
         </div>
       </div>

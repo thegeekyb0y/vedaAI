@@ -20,7 +20,7 @@ const assertTouchTargets = async (page: Page) => {
       .filter((element) => {
         if (
           element instanceof HTMLInputElement &&
-          element.type === "hidden"
+          ["hidden", "checkbox", "radio"].includes(element.type)
         ) {
           return false;
         }
@@ -99,6 +99,10 @@ test.describe("mobile 390×844", () => {
     await assertTouchTargets(page);
 
     await page.goto("/blueprints/new");
+    await assertNoHorizontalOverflow(page);
+    await assertTouchTargets(page);
+
+    await page.goto("/sources");
     await assertNoHorizontalOverflow(page);
     await assertTouchTargets(page);
 

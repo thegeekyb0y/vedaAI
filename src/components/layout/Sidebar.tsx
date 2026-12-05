@@ -3,12 +3,21 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ClipboardList, Settings, BookOpen } from "lucide-react";
+import {
+  BookOpen,
+  ClipboardList,
+  FileText,
+  Settings,
+} from "lucide-react";
 
 type NavLink = {
   href: string;
   label: string;
-  icon: React.ComponentType<{ size?: number; strokeWidth?: number }> | null;
+  icon: React.ComponentType<{
+    size?: number;
+    strokeWidth?: number;
+    className?: string;
+  }> | null;
   img: string | null;
 };
 
@@ -38,10 +47,10 @@ const navLinks: NavLink[] = [
     icon: null,
     img: "/book.svg",
   },
-  { href: "/library", label: "My Library", icon: null, img: "/Icon.svg" },
+  { href: "/sources", label: "Sources", icon: FileText, img: null },
 ];
 
-const bottomNavItems = [
+const bottomNavItems: NavLink[] = [
   { href: "/", label: "Home", img: "/grid.svg", icon: null },
   {
     href: "/assignments",
@@ -55,7 +64,7 @@ const bottomNavItems = [
     icon: BookOpen,
     img: null,
   },
-  { href: "/toolkit", label: "AI Toolkit", img: "/Icon.svg", icon: null },
+  { href: "/sources", label: "Sources", icon: FileText, img: null },
 ];
 
 export const Sidebar = ({
